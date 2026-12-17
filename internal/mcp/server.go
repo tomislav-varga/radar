@@ -38,6 +38,7 @@ func newServer(includeWrites, includeExec bool, instructions string) *mcpsdk.Ser
 	)
 
 	server.AddReceivingMiddleware(recoverMiddleware)
+	server.AddReceivingMiddleware(impersonationErrorCodes)
 
 	// Repair recognisable argument-name mistakes before schema validation, and
 	// report the accepted argument names when validation still fails. Every tool
@@ -193,7 +194,11 @@ func investigationEvidenceReferenceMiddleware(refs *investigationrefs.Registry) 
 			if strings.TrimSpace(payload) == "" {
 				return result, err
 			}
-			ref, issued := refs.Issue(scope, payload)
+			var call investigationrefs.Call
+			if request, ok := req.(*mcpsdk.CallToolRequest); ok && request.Params != nil {
+				call = investigationrefs.Call{Name: request.Params.Name, Arguments: string(request.Params.Arguments), IsError: toolResult.IsError}
+			}
+			ref, issued := refs.IssueCall(scope, payload, call)
 			if !issued {
 				return result, err
 			}

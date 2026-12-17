@@ -318,7 +318,7 @@ per-release source updates and values previews. Without authentication it also
 blocks global repository/OCI changes and index refresh. Signed-in global source
 management continues, but adding a repository bound to a release is refused. The
 Cloud installation flow is unaffected. In the chart, set
-`extraArgs: ["--disable-helm-write"]`.
+`disableHelmWrite: true`, which also refuses `rbac.helm: true`.
 
 ### Upgrade
 
@@ -1797,6 +1797,18 @@ Resource context can include `relatedFindings`: independently scoped groups of c
 On the per-resource HTTP endpoint, request `?coverage=1&recoveryFor=<category>` with the original issue's Radar category. The response retains the usual issue list and coverage. The optional `recovery` object contains the target's Kubernetes `createdAt` and a short `summary` of the observation. A client matching a saved issue should check its identity, current detector result, read coverage and target continuity before reporting that the symptom cleared.
 
 Local Radar and Hub both use this evidence for Findings in an issue-linked investigation. Local Radar validates the issue at admission and keeps its snapshot in existing local investigation history. Findings refreshes the status while visible. The read does not start an agent or persist a recovery verdict. In a verification turn, the agent re-reads evidence for the original symptom and reports what remains uncertain. An embedding host shows this status only by passing `originalIssueRecovery` to `RadarApp`; standalone Radar passes it.
+
+### After a scale
+
+When a safeguarded local Apply confirms a single `manage_workload` scale, Radar records the UID from the patch response, the response time and the requested replica count. The automatic verification turn checks three things before accepting a healthy assessment.
+
+1. **Did the change take effect?** A fresh `get_resource` identity read and a completed `wait_for` rollout must agree on the workload, UID and generation. The controller must have observed that generation and the requested, current and ready counts must agree. This includes a request for zero replicas. Argo Rollouts need a numeric observed generation.
+2. **Did the detected issue clear?** If the investigation started from a detected issue, Radar rechecks it using the same rules as Findings. An active issue, a replacement resource or an incomplete read prevents an all-clear.
+3. **What did the agent check?** The agent chooses a separate read for the symptom, cites it with `role=symptom` and explains the observation in `claim`. For example, it can compare consumer lag before and after a scale. Radar checks that the cited read came from this verification turn and succeeded. The agent judges whether the signal, time range and coverage support recovery. A new query can still return old data.
+
+If the rollout succeeded but recovery is uncertain, Findings explains what Radar confirmed. Mixed writes, generic patches and uncertain write outcomes keep their usual verification flow.
+
+### Observations by issue
 
 | Original issue | Positive Kubernetes observation |
 |---|---|

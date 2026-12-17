@@ -11,6 +11,7 @@ import { getNodeFaultConditionTone } from '../../utils/node-faults'
 import { Tooltip } from './Tooltip'
 import { MiddleEllipsis } from './MiddleEllipsis'
 import { getKindColorClass } from '../ui/Badge'
+import { hasResourceRequirementsDiff } from '../../utils/pod-resize'
 import { Collapse, CollapseChevron, useDisclosure } from './Collapse'
 
 // ============================================================================
@@ -227,6 +228,7 @@ const NEGATIVE_POLARITY_TYPES = new Set([
   'NamespaceFinalizersRemaining',
   // Core K8s — workloads
   'ReplicaFailure',
+  'SchedulingBlocked',
   // NPD — upstream default configs
   'KernelDeadlock',
   'CperHardwareErrorFatal',
@@ -309,9 +311,32 @@ function isConditionHealthy(cond: { type?: string; status?: string }): boolean {
 
 export type ConditionTone = 'ok' | 'warning' | 'fail' | 'unknown' | 'neutral'
 
-export function defaultConditionTone(cond: { type?: string; status?: string }): Exclude<ConditionTone, 'neutral'> {
+export function defaultConditionTone(cond: { type?: string; status?: string; reason?: string }): Exclude<ConditionTone, 'neutral'> {
   const faultTone = getNodeFaultConditionTone(cond)
   if (faultTone) return faultTone
+  if (cond.type === 'Progressing' && cond.status === 'False' && cond.reason === 'RecreateCompleted') {
+    return 'ok'
+  }
+  if (cond.type === 'PodResizePending') {
+    if (cond.status === 'True') return cond.reason === 'Infeasible' ? 'fail' : 'warning'
+    if (cond.status === 'False') return 'ok'
+    return 'unknown'
+  }
+  if (cond.type === 'PodResizeInProgress') {
+    if (cond.status === 'True') return cond.reason === 'Error' ? 'fail' : 'unknown'
+    if (cond.status === 'False') return 'ok'
+    return 'unknown'
+  }
+  if (cond.type === 'DrainInProgress') {
+    if (cond.status === 'True') return 'warning'
+    if (cond.status === 'False') return cond.reason === 'KubectlDrainFailed' ? 'warning' : 'ok'
+    return 'unknown'
+  }
+  if (cond.type === 'Drained') {
+    if (cond.status === 'True') return 'warning'
+    if (cond.status === 'False') return cond.reason === 'KubectlDrainFailed' ? 'warning' : 'ok'
+    return 'unknown'
+  }
   if (cond.status !== 'True' && cond.status !== 'False') return 'unknown'
   return isConditionHealthy(cond) ? 'ok' : 'fail'
 }
@@ -611,10 +636,21 @@ function ContainerResourcesLine({ resources }: { resources: any }) {
 
 // Pod-level budget (spec.resources) is shared by all containers, so it stays
 // its own row rather than being merged into the container rows.
-export function PodAggregateResources({ resources }: { resources: any }) {
+export function PodAggregateResources({
+  resources,
+  statusResources,
+}: {
+  resources: any
+  statusResources?: any
+}) {
   const hasRequests = Object.keys(resources?.requests ?? {}).length > 0
   const hasLimits = Object.keys(resources?.limits ?? {}).length > 0
   if (!hasRequests && !hasLimits) return null
+
+  const hasStatusRequests = Object.keys(statusResources?.requests ?? {}).length > 0
+  const hasStatusLimits = Object.keys(statusResources?.limits ?? {}).length > 0
+  const statusDiffers = hasResourceRequirementsDiff(resources, statusResources)
+
   return (
     <div className="rounded-[10px] border border-dashed border-theme-border p-3">
       <div className="flex items-baseline justify-between gap-2 mb-2">
@@ -622,8 +658,14 @@ export function PodAggregateResources({ resources }: { resources: any }) {
         <span className="text-xs text-theme-text-tertiary">Shared by all containers</span>
       </div>
       <div className="text-xs text-theme-text-secondary space-y-1">
-        {hasRequests && <div>Requests: {formatResources(resources.requests)}</div>}
-        {hasLimits && <div>Limits: {formatResources(resources.limits)}</div>}
+        {hasRequests && <div>{statusDiffers ? 'Desired requests' : 'Requests'}: {formatResources(resources.requests)}</div>}
+        {hasLimits && <div>{statusDiffers ? 'Desired limits' : 'Limits'}: {formatResources(resources.limits)}</div>}
+        {statusDiffers && hasStatusRequests && (
+          <div className="text-theme-text-tertiary">Applied requests: {formatResources(statusResources.requests)}</div>
+        )}
+        {statusDiffers && hasStatusLimits && (
+          <div className="text-theme-text-tertiary">Applied limits: {formatResources(statusResources.limits)}</div>
+        )}
       </div>
     </div>
   )
